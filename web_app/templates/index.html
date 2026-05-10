@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Voice Code Editor</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.13/codemirror.min.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.13/theme/monokai.min.css">
+    <style>
+        body { font-family: Arial, sans-serif; background-color: #1e1e1e; color: white; padding: 20px; }
+        .controls { margin-bottom: 15px; display: flex; gap: 10px; align-items: center; }
+        #recordButton { padding: 10px 20px; font-size: 16px; font-weight: bold; background-color: #e74c3c; color: white; border: none; border-radius: 5px; cursor: pointer; }
+        #recordButton.recording { background-color: #c0392b; }
+        #run-btn { padding: 10px 20px; font-size: 16px; font-weight: bold; background-color: #2ecc71; color: white; border: none; border-radius: 5px; cursor: pointer; }
+        #status { margin-top: 10px; font-weight: bold; color: #f1c40f; }
+        .CodeMirror { height: 400px; font-size: 16px; border-radius: 5px; }
+        .terminal { margin-top: 20px; background-color: #000; padding: 15px; border-radius: 5px; color: #00ff00; font-family: monospace; }
+    </style>
+</head>
+<body>
+    <h2>Voice Code Editor (Production)</h2>
+    
+    <div class="controls">
+        <button id="recordButton">Hold to Speak</button>
+        <button id="run-btn" onclick="runCode()">▶ Run Code</button>
+    </div>
+    
+    <textarea id="codeEditor"></textarea>
+    <div id="status">Status: Ready</div>
+
+    <div class="terminal">
+        <strong style="color: #fff;">Terminal Output:</strong>
+        <pre id="terminal-output" style="white-space: pre-wrap; margin-top: 10px;">Ready...</pre>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.13/codemirror.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.13/mode/python/python.min.js"></script>
+
+    <script>
+        // 1. Initialize CodeMirror
+        var editor = CodeMirror.fromTextArea(document.getElementById("codeEditor"), {
+            mode: "python", theme: "monokai", lineNumbers: true
+        });
+
+        // 2. Audio Setup
+        let mediaRecorder; let audioChunks = [];
+        const recordBtn = document.getElementById('recordButton');
+        const statusText = document.getElementById('status');
+
+        navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
+            mediaRecorder = new MediaRecorder(stream);
+            mediaRecorder.ondataavailable = e => { audioChunks.push(e.data); };
+            mediaRecorder.onstop = () => {
+                const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+                audioChunks = [];
+                sendAudioToServer(audioBlob);
+            };
+        });
+
+        // 3. UI Interactions
+        recordBtn.addEventListener('mousedown', () => { mediaRecorder.start(); recordBtn.classList.add('recording'); recordBtn.innerText = "Listening..."; });
+        recordBtn.addEventListener('mouseup', () => { mediaRecorder.stop(); recordBtn.classList.remove('recording'); recordBtn.innerText = "Hold to Speak"; statusText.innerText = "Processing..."; });
+
+        // 4. Transcription & Command Routing
+        function sendAudioToServer(blob) {
+            let formData = new FormData(); formData.append('audio', blob, 'recording.webm');
+            
+            fetch('/transcribe', { method: 'POST', body: formData })
+            .then(response => response.json())
+            .then(data => {
+                if(data.text) {
+                    let transcript = data.text.trim().toLowerCase().replace(/[.,!?]$/, ""); 
+
+                    // --- NAVIGATION COMMANDS ---
+                    if (transcript === "delete line") {
+                        editor.execCommand("deleteLine");
+                        statusText.innerText = "Executed: Deleted Line";
+                    } else if (transcript.startsWith("go to line")) {
+                        let match = transcript.match(/\d+/);
+                        if (match) {
+                            editor.setCursor({line: parseInt(match[0]) - 1, ch: 0});
+                            editor.focus();
+                            statusText.innerText = `Executed: Jumped to line ${match[0]}`;
+                        }
+                    } else {
+                        // --- SYNTAX INSERTION & AUTO-INDENT LOGIC ---
+                        let lineToInsert = data.text.trim();
+
+                        // Whisper Capitalization Fix
+                        const firstWord = lineToInsert.split(/[^a-zA-Z]/)[0]; 
+                        const keepCapital = ["True", "False", "None", "Class"];
+                        if (firstWord && !keepCapital.includes(firstWord)) {
+                            lineToInsert = lineToInsert.charAt(0).toLowerCase() + lineToInsert.slice(1);
+                        }
+
+                        let outdentCount = 0;
+
+                        // Check for MULTIPLE "outdent" commands
+                        while (lineToInsert.toLowerCase().startsWith("outdent ") || lineToInsert.toLowerCase().startsWith("unindent ")) {
+                            outdentCount++;
+                            lineToInsert = lineToInsert.split(" ").slice(1).join(" ").trim(); 
+                        }
+
+                        const currentCursor = editor.getCursor();
+                        
+                        if (currentCursor.line > 0) {
+                            const prevLineRaw = editor.getLine(currentCursor.line - 1);
+                            const prevLine = prevLineRaw.trim();
+                            let leadingSpaces = prevLineRaw.match(/^\s*/)[0]; // Capture previous indentation
+                            
+                            // Calculate normal auto-indentation
+                            if (prevLine.endsWith(':')) {
+                                leadingSpaces = leadingSpaces + "    "; 
+                            }
+                            
+                            // Apply manual outdent overrides
+                            if (outdentCount > 0) {
+                                let spacesToRemove = outdentCount * 4;
+                                if (leadingSpaces.length >= spacesToRemove) {
+                                    leadingSpaces = leadingSpaces.substring(spacesToRemove);
+                                } else {
+                                    leadingSpaces = ""; 
+                                }
+                            }
+
+                            lineToInsert = leadingSpaces + lineToInsert;
+                        }
+                        
+                        editor.replaceRange(lineToInsert + "\n", currentCursor);
+                        statusText.innerText = "Status: Ready";
+                    }
+                }
+            })
+            .catch(err => {
+                console.error(err);
+                statusText.innerText = "Error processing audio.";
+            });
+        }
+
+        // 5. RUN CODE FUNCTION
+        function runCode() {
+            const terminal = document.getElementById("terminal-output");
+            terminal.innerText = "Running...";
+            
+            fetch('/run', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ code: editor.getValue() })
+            })
+            .then(response => response.json())
+            .then(data => {
+                terminal.innerText = data.output;
+            })
+            .catch(err => {
+                terminal.innerText = "Error connecting to server.";
+            });
+        }
+    </script>
+</body>
+</html>

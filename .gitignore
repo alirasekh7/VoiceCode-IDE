@@ -1,0 +1,6 @@
+venv/
+__pycache__/
+.qodo/
+whisper-trained-demo/
+*.zip
+*.arrow
