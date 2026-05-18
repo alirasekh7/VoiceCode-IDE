@@ -13,7 +13,7 @@ To run the VoiceCode IDE locally on your machine, please follow these steps:
 
 1. Clone the Repository
 
-git clone [https://github.com/YourUsername/VoiceCode-IDE.git](https://github.com/YourUsername/VoiceCode-IDE.git)
+git clone [https://github.com/alirasekh7/VoiceCode-IDE.git](https://github.com/alirasekh7/VoiceCode-IDE.git)
 cd VoiceCode-IDE/web_app
 
 2. Download the Fine-Tuned Model
